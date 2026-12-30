@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DKST Avatar Studio 데모</title>
+<meta name="description" content="사진 한 장으로 만들어 웹에서 말하고 표정 짓는 아바타">
+<meta name="theme-color" content="#17181a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317181a'/%3E%3Cg fill='%23fff'%3E%3Ccircle cx='11' cy='12' r='2.4'/%3E%3Ccircle cx='21' cy='12' r='2.4'/%3E%3Ccircle cx='11' cy='21' r='1.7'/%3E%3Ccircle cx='16' cy='23' r='1.7'/%3E%3Ccircle cx='21' cy='21' r='1.7'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preload" href="avatar.dka" as="fetch" crossorigin>
+<style>
+:root{
+  --ink:#f1f1ef;
+  --dim:rgba(241,241,239,.66);
+  --line:rgba(255,255,255,.2);
+  --edge:max(20px,env(safe-area-inset-left));
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  overflow:hidden;
+  color:var(--ink);
+  font:500 15px/1.4 "Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+  background:#17181a radial-gradient(ellipse 85% 80% at 50% 42%,#8b8d90 0%,#5d5f62 34%,#303235 68%,#17181a 100%) no-repeat;
+  -webkit-tap-highlight-color:transparent;
+}
+/* The photograph ends just above the hair and at the chest. The stage is taller than the
+   page, so that the upper edge leaves the screen, and the lower one fades out. */
+#stage{
+  --tall:min(123vh,185vw);
+  position:fixed;left:0;right:0;height:var(--tall);top:calc(var(--tall)*-.135);
+  opacity:0;transition:opacity .7s ease;
+  -webkit-mask:linear-gradient(to top,transparent 5%,#000 22%);mask:linear-gradient(to top,transparent 5%,#000 22%);
+}
+.ready #stage{opacity:1}
+/* Darkens the foot of the page so the controls stay readable over any clothes. */
+.shade{position:fixed;inset:auto 0 0;height:250px;pointer-events:none;background:linear-gradient(to top,rgba(12,13,14,.88),rgba(12,13,14,.55) 45%,transparent)}
+
+.brand{position:fixed;top:max(22px,env(safe-area-inset-top));left:var(--edge);display:flex;align-items:center;gap:14px;pointer-events:none}
+.brand svg{width:46px;height:52px;flex:none;overflow:visible}
+.brand circle{fill:var(--ink)}
+.brand path{fill:none;stroke:var(--ink);stroke-opacity:.38;stroke-width:1}
+.brand h1{margin:0;font-size:21px;line-height:1.15;font-weight:300;letter-spacing:-.01em}
+.brand h1 b{font-weight:800}
+.brand p{margin:4px 0 0;font-size:13px;color:rgba(241,241,239,.82)}
+
+.controls{position:fixed;inset:auto 0 0;padding:0 0 max(22px,env(safe-area-inset-bottom));display:grid;gap:16px;justify-items:center}
+.play{display:flex;gap:10px}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:rgba(22,23,25,.55);border-radius:999px;transition:background-color .15s,border-color .15s,color .15s}
+button:hover:not(:disabled){background:rgba(70,72,75,.75)}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+button:disabled{cursor:default}
+.play button{display:inline-flex;align-items:center;justify-content:center;gap:9px;height:48px;padding:0 22px;font-weight:650}
+.play svg{width:16px;height:16px;fill:currentColor;flex:none}
+#play{min-width:136px;background:var(--ink);border-color:var(--ink);color:#17181a;font-variant-numeric:tabular-nums}
+#play:hover:not(:disabled){background:#fff}
+#play:disabled{background:rgba(241,241,239,.3);border-color:transparent;color:var(--ink)}
+#again:disabled{opacity:.45}
+
+.moods{max-width:100%;display:flex;gap:6px;padding:4px var(--edge);overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.moods::-webkit-scrollbar{display:none}
+.moods button{flex:none;height:38px;padding:0 14px;font-size:14px;white-space:nowrap}
+.moods button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#17181a;font-weight:650}
+
+#message{position:fixed;inset:0;display:grid;place-content:center;margin:0;padding:32px;text-align:center;white-space:pre-line;pointer-events:none}
+#message:empty{display:none}
+.failed .controls,.failed .shade{display:none}
+
+@media (max-width:1120px){
+  /* The row runs off the edge of a narrow screen; the fade says there is more. */
+  .moods{justify-self:stretch;-webkit-mask:linear-gradient(to right,transparent,#000 20px calc(100% - 44px),transparent);mask:linear-gradient(to right,transparent,#000 20px calc(100% - 44px),transparent);padding-right:44px}
+}
+@media (max-width:560px){
+  .brand{gap:11px}
+  .brand svg{width:36px;height:41px}
+  .brand h1{font-size:18px}
+  .brand p{font-size:12px}
+}
+@media (max-height:520px){
+  .controls{gap:8px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  .play button{height:40px}
+  .shade{height:150px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="말하는 아바타"></div>
+<div class="shade"></div>
+
+<header class="brand">
+  <!-- The nine points the studio finds in a photograph. The mouth moves with the voice. -->
+  <svg viewBox="0 0 46 52" aria-hidden="true">
+    <path d="M13 17 33 17 43 26 23 50 3 26Z M13 17 23 27 33 17"/>
+    <g><circle cx="13" cy="17" r="3"/><circle cx="33" cy="17" r="3"/><circle cx="23" cy="27" r="2"/><circle cx="3" cy="26" r="1.5"/><circle cx="43" cy="26" r="1.5"/><circle cx="15" cy="36" r="2"/><circle cx="31" cy="36" r="2"/></g>
+    <circle id="lip" cx="23" cy="38" r="2"/><circle id="chin" cx="23" cy="50" r="1.5"/>
+  </svg>
+  <div>
+    <h1><b>DKST</b> Avatar Studio</h1>
+    <p>사진 한 장으로 만든 아바타</p>
+  </div>
+</header>
+
+<main class="controls">
+  <div class="play">
+    <button id="play" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5v13l11-6.5z"/></svg><span>불러오는 중</span></button>
+    <button id="again" type="button" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2V0L3.6 3.4 8 6.8V4.4a4.4 4.4 0 1 1-4.4 4.4H1.4A6.6 6.6 0 1 0 8 2.2z"/></svg>다시 재생</button>
+  </div>
+  <div class="moods" id="moods" role="group" aria-label="표정"></div>
+</main>
+<p id="message" role="alert"></p>
+
+<script src="dkst-avatar-standalone.js"></script>
+<script>
+(()=>{
+'use strict';
+const AVATAR='avatar.dka',VOICE='voice.wav';
+const TEXT='안녕하세요. 디케이에스티 아바타 스튜디오로 생성 된 아바타 데모입니다. 이 아바타는 디케이에스티 엔진으로 웹기반에서 작동합니다. 이렇게 만나서 반갑습니다. 지금 보고 계신 아바타는 한장의 사진을 이용해서 구현 되었지만 다양한 표정과 립싱크를 갖추고 있습니다. 화면 아래에서 직접 표정을 선택해보세요. 선택한 표정이 반영됩니다. 완성되어 다시 만나요 우리. 그때까지 좋은일만 가득하세요!';
+
+// The performance: from `at` seconds of the voice on, this mood, head and gaze.
+// Directions are those of the screen, -1 to 1; look: null lets the eyes wander.
+const REST={mood:['smile',.45],yaw:0,pitch:0,roll:0,look:null};
+const SCRIPT=[
+  {at:0,    mood:['smile',.9], pitch:-.42},                        // 안녕하세요 (인사)
+  {at:.95,  mood:['smile',.8], pitch:.04},
+  {at:2.0,  mood:['smile',.4], yaw:.26,roll:.06},                  // 디케이에스티 아바타 스튜디오로
+  {at:4.3,  mood:['smile',.55],yaw:-.06,pitch:-.1},                // 데모입니다
+  {at:6.0,  mood:['neutral',1],yaw:-.36,roll:-.1},                // 이 아바타는
+  {at:8.3,  mood:['smile',.5], yaw:-.05,pitch:-.14},               // 작동합니다
+  {at:10.0, mood:['smile',1],  roll:.2,pitch:.04},                 // 이렇게 만나서
+  {at:11.0, mood:['smile',1],  roll:.1,pitch:-.26},                // 반갑습니다
+  {at:12.2, mood:['think',.4], yaw:.4,pitch:.05},                 // 한장의 사진을
+  {at:14.9, mood:['smile',.3], yaw:.06},                           // 구현 되었지만
+  {at:16.5, mood:['surprise',.85],pitch:.08},                       // 다양한
+  {at:17.3, mood:['wink',.95], roll:.14},                          // 표정과
+  {at:18.2, mood:['smile',.8], yaw:-.08},                          // 갖추고 있습니다
+  {at:19.3, mood:['smile',.35],pitch:-.44,look:[0,-1]},             // 화면 아래에서
+  {at:20.9, mood:['smile',.75],pitch:.03,roll:-.1,look:[0,0]},     // 선택해보세요
+  {at:22.4, mood:['smile',.6], yaw:-.28,roll:-.08},                // 선택한 표정이
+  {at:23.5, mood:['smile',.7], pitch:-.16},                        // 반영됩니다
+  {at:25.0, mood:['shy',.55],  roll:.2,yaw:.08},                   // 다시 만나요 우리
+  {at:27.3, mood:['laugh',.75], pitch:.06},                         // 그때까지 좋은일만
+  {at:28.6, mood:['smile',1],  pitch:-.36},                        // 가득하세요 (인사)
+  {at:29.7, ...REST,mood:['smile',.8]}
+];
+const MOODS=[['자동',null],['중립','neutral'],['미소','smile'],['웃음','laugh'],['윙크','wink'],['놀람','surprise'],['부끄러움','shy'],['생각','think'],['의심','doubt'],['당황','embarrassed'],['걱정','worry'],['슬픔','sad'],['피곤','tired'],['싫음','disgust'],['공포','fear'],['화남','angry']];
+
+const $=id=>document.getElementById(id),label=$('play').lastElementChild,icon=$('play').querySelector('path');
+const audio=new Audio();audio.preload='auto';
+let avatar=null,sound=null,chosen=null,cue=null,open=0;
+
+// The clock of the voice. Browsers move currentTime in steps; the lips need it smooth.
+let mark=0,since=0;
+const seconds=()=>{
+  if(audio.paused)return -1;
+  const t=audio.currentTime,now=performance.now();
+  if(t!==mark){mark=t;since=now}
+  return t+Math.min(.25,(now-since)/1000);
+};
+
+function act(){
+  const t=audio.currentTime,playing=!audio.paused,next=playing?SCRIPT.findLast(c=>c.at<=t)||SCRIPT[0]:REST;
+  if(next!==cue){
+    cue=next;
+    const c={...REST,...cue};
+    avatar.pose(c);
+    c.look?avatar.look(...c.look):avatar.look();
+    if(!chosen)avatar.emotion(...c.mood);
+  }
+  // How loud the voice is right now opens the mouth of the mark.
+  let loud=0;
+  if(playing&&sound){const i=Math.floor(t*sound.sampleRate);for(let k=0;k<600;k+=6)loud=Math.max(loud,Math.abs(sound.samples[i+k]||0))}
+  open+=(Math.min(1,loud*2.2)-open)*.35;
+  $('lip').setAttribute('cy',(38+open*5).toFixed(2));
+  requestAnimationFrame(act);
+}
+
+function buttons(){
+  const on=!audio.paused;
+  label.textContent=on?'일시정지':'재생';
+  icon.setAttribute('d',on?'M3 1.5h3.6v13H3zM9.4 1.5H13v13H9.4z':'M3 1.5v13l11-6.5z');
+  $('again').disabled=!on&&!audio.currentTime;
+}
+async function play(){
+  try{await audio.play()}catch(e){if(e.name!=='AbortError')$('message').textContent='소리를 재생하지 못했습니다.\n'+e.message}
+}
+$('play').onclick=()=>audio.paused?play():audio.pause();
+$('again').onclick=()=>{audio.currentTime=0;cue=null;play()};
+audio.onplay=audio.onpause=audio.onseeked=buttons;
+audio.onended=()=>{audio.currentTime=0;buttons()};
+
+for(const [name,mood] of MOODS){
+  const b=document.createElement('button');
+  b.type='button';b.textContent=name;b.disabled=true;b.setAttribute('aria-pressed',String(!mood));
+  if(!mood)b.title='말하는 내용에 맞춰 표정이 바뀝니다';
+  b.onclick=()=>{
+    chosen=mood;
+    if(mood)avatar.emotion(mood);else avatar.emotion(...(cue||REST).mood);
+    for(const o of $('moods').children)o.setAttribute('aria-pressed',String(o===b));
+    b.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});
+  };
+  $('moods').append(b);
+}
+
+async function get(url,progress){
+  const res=await fetch(url);
+  if(!res.ok)throw Error(url+' 파일을 불러오지 못했습니다 (HTTP '+res.status+').');
+  const total=res.headers.get('Content-Encoding')?0:+res.headers.get('Content-Length');
+  if(!progress||!total||!res.body)return res.arrayBuffer();
+  const bytes=[],reader=res.body.getReader();
+  let got=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;bytes.push(value);got+=value.length;progress(Math.min(1,got/total))}
+  return new Blob(bytes).arrayBuffer();
+}
+async function start(){
+  const voice=get(VOICE).then(async bytes=>{
+    // The page plays the file itself: unlike Web Audio it is heard on a muted iPhone.
+    audio.src=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+    const heard=await new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,1,24000).decodeAudioData(bytes);
+    sound={samples:heard.getChannelData(0),sampleRate:heard.sampleRate};
+  });
+  voice.catch(()=>{});
+  const model=await get(AVATAR,p=>{label.textContent='불러오는 중 '+Math.round(p*100)+'%'});
+  label.textContent='준비하는 중';
+  avatar=await DkstAvatar.createAvatar($('stage'),model);
+  await voice;
+  await avatar.follow(sound,seconds,{text:TEXT});
+  document.body.classList.add('ready');
+  $('play').disabled=false;for(const b of $('moods').children)b.disabled=false;
+  buttons();requestAnimationFrame(act);
+}
+start().catch(e=>{
+  document.body.classList.add('failed');
+  $('message').textContent=location.protocol==='file:'?'이 페이지는 웹 서버에 올려서 열어야 합니다.\n파일을 바로 열면 브라우저가 아바타를 읽지 못합니다.':'아바타를 표시하지 못했습니다.\n'+e.message;
+});
+})();
+</script>
+</body>
+</html>

@@ -22,6 +22,20 @@ The **Work folder list** contains only editing projects with a `dkst` directory.
 - A recorded folder or `dkst` location that cannot be found is shown struck through with **Location not found**. Click the row to select the moved work folder and reconnect its pin and history to the new path. Locations without `dkst` are rejected; no files are moved.
 - Pin and remove buttons appear on row hover or keyboard focus. Refresh the list or return focus to the app to recheck paths. Standalone mode skips installation discovery while retaining recorded external projects.
 
+### Clone and edit X-Plane base terrain
+
+In addition to Ortho4XP scenery, you can **clone and edit X-Plane's default base terrain DSF**. The installed source in `Global Scenery` stays intact; edits are applied to a copy in a new Custom Scenery pack.
+
+1. Connect the X-Plane installation folder in **Preferences**. Turn off **Work without X-Plane** if enabled.
+2. Switch to **Library → X-Plane Base DSF**. Select an installed Global Scenery or Demo Areas tile. Use **3D preview** to inspect its geometry; this source view is read-only.
+3. Click **Clone for editing** in the right panel and enter a new folder name. The default is `DKST_Base_<coordinate>`. Click **Clone and edit** to create an editable tile pack at `<X-Plane>/Custom Scenery/<new folder name>` and open it in In-app editing. Existing folders are not overwritten.
+4. Edit the copy using vertex, edge and face selection, elevation adjustments, Knife, Subdivide, Bevel and other terrain tools. Use **Save** to retain the editing state and mesh, then **Build DSF** to apply the changes to the copy's DSF. No original `.mesh` or Ortho4XP `.cfg` is required.
+5. To inspect the result in X-Plane, ensure the new pack is enabled in `scenery_packs.ini` and has priority over other base-mesh packs covering the same tile, then reload the scenery. The app does not automatically change scenery priority.
+
+Default library material references are retained, but **the app currently displays only the geometry of base terrain**. This viewport does not reproduce X-Plane's default terrain textures. The copy uses an X-Plane installation that provides those default library resources.
+
+Project files and source copies are stored under the copy's `dkst/tiles/<coordinate>` directory. `source/stock-original.dsf` retains the installed original, `source/base.dsf` is the editing DSF baseline, and `source/source.mesh` is the extracted editable mesh. Reopen the copied pack through **Work folder** to resume saved work. **Build DSF** backs up and replaces the DSF in that copied pack; it leaves the installed `Global Scenery` source unchanged.
+
 ## 2. View and camera
 
 | Control | Action |
