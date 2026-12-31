@@ -296,7 +296,7 @@ async function start(){
   voice.catch(()=>{});
   const data=await loadModel(activeAvatar,p=>{label.textContent='불러오는 중 '+Math.round(p*100)+'%'});
   label.textContent='준비하는 중';
-  avatar=await DkstAvatar.createAvatar($('stage'),data,{lockFrame:true,depthOfField:0.15});
+  avatar=await DkstAvatar.createAvatar($('stage'),data,{lockFrame:true,depthOfField:0.33});
   await voice;
   await avatar.follow(sound,seconds,{text:TEXT});
   document.body.classList.add('ready');
