@@ -1223,9 +1223,10 @@ function neckJoint(data){
 // along with the head, 0 (as photographed) to 1.
 // ---------------------------------------------------------------------------
 const RIG={head:[30,35,25],neck:[40,60,25],left:[90,90],right:[90,90],chin:30};
-// follow: how far the neck goes along with the head. 0 turns the head on its joint alone,
-// as a rig in a 3D program does, 1 spreads the turn over the whole neck.
-const NECK_FOLLOW=0.25;
+// At full follow the skin below the jaw turns half as far as the skull,
+// easing to zero at the collar. That is the default, 1. Less holds the neck still under
+// a turning head, down to none at 0; at 2 the skin below the jaw turns as far as the head.
+const NECK_FOLLOW=1,NECK_FOLLOW_MAX=2;
 function clampRig(value){
  if(!value||typeof value!=='object')return null;
  const num=(v,m)=>typeof v==='number'&&Number.isFinite(v)?Math.round(Math.max(-m,Math.min(m,v))*10)/10:0,out={};
@@ -1236,7 +1237,7 @@ function clampRig(value){
  const chin=num(value.chin,RIG.chin),move=typeof value.move==='number'&&Number.isFinite(value.move)?Math.round(Math.max(0,Math.min(1,value.move))*100)/100:0;
  if(chin)out.chin=chin;
  if(move)out.move=move;
- if(typeof value.follow==='number'&&Number.isFinite(value.follow)){const f=Math.round(Math.max(0,Math.min(1,value.follow))*100)/100;if(f!==NECK_FOLLOW)out.follow=f}
+ if(typeof value.follow==='number'&&Number.isFinite(value.follow)){const f=Math.round(Math.max(0,Math.min(NECK_FOLLOW_MAX,value.follow))*100)/100;if(f!==NECK_FOLLOW)out.follow=f}
  return Object.keys(out).length?out:null;
 }
 // ---------------------------------------------------------------------------
@@ -1348,9 +1349,13 @@ function createHeadMotion(T){
  const poseMat=new T.Matrix3(),lower=new T.Matrix3(),turn=new T.Matrix3(),chest=new T.Matrix3();
  const pivot=new T.Vector3(),base=new T.Vector3(),axis=new T.Vector3(),nod=new T.Vector3();
  const shift=new T.Vector3(),lowShift=new T.Vector3(),tmp=new T.Vector3();
+ // A second pose without yaw lets the skin twist around the neck without
+ // cancelling a simultaneous nod, lean or motion of the shoulders.
+ const lean=new T.Matrix3(),lowLean=new T.Matrix3(),leanShift=new T.Vector3(),lowLeanShift=new T.Vector3();
  const lens=new T.Vector4(1e6,0,0,0),bend=new T.Vector4(0,1,0,1),ends=new T.Vector4(-120,-130,120,-130),root=new T.Vector3(0,-90,-260);
  const goes=[new T.Vector3(),new T.Vector3()];
  const uniforms={uPoseMat:{value:poseMat},uHeadPivot:{value:pivot},uPoseShift:{value:shift},
+  uNeckAngles:{value:new T.Vector3()},uLean:{value:lean},uLowLean:{value:lowLean},uLeanShift:{value:leanShift},uLowLeanShift:{value:lowLeanShift},
   uLowerPose:{value:lower},uNeckOffset:{value:lowShift},uOralLens:{value:lens},
   uBend:{value:bend},uShoulders:{value:ends},uRigRoot:{value:root},uNeckFollow:{value:NECK_FOLLOW},uShoulderL:{value:goes[0]},uShoulderR:{value:goes[1]}};
  let source=null,rig=null,last=[0,0,0];
@@ -1397,21 +1402,28 @@ function createHeadMotion(T){
   if(!source)return;
   rig=clampRig(value);place();update(...last);
  }
- function update(yaw,pitch,roll){
-  last=[yaw,pitch,roll];
+ function articulate(yaw,pitch,roll,f,skull,lower,shift,lowShift){
   // Animation weights for a small turn, nod and side bend, not clinical ROM.
   // A small accompanying bend below the skull cancels at the upper
   // joint. Pure yaw still leaves the eyes level, including on reversal.
-  const coupling=0.025*yaw*Math.cos(pitch),f=rig?.follow??NECK_FOLLOW;
-  uniforms.uNeckFollow.value=f;
-  orient(lower,f*(0.26*yaw-0.10*roll),f*0.20*pitch,f*(0.70*roll+coupling));
+  const coupling=0.025*yaw*Math.cos(pitch);
+  // However far it goes along, the neck never leans further than the head.
+  orient(lower,f*(0.26*yaw-0.10*roll),f*0.20*pitch,(f>1?0.40+0.30*f:0.70*f)*roll+f*coupling);
   orient(turn,yaw,0.20*pitch,0.85*roll+0.4*coupling);
-  orient(poseMat,yaw,pitch,roll);
+  orient(skull,yaw,pitch,roll);
   // For a child joint J, add (Rparent - Rchild) J to the translation.
   // This keeps its centre attached to the parent as the neck bends.
   lowShift.copy(base).sub(tmp.copy(base).applyMatrix3(lower));
   shift.copy(lowShift).add(tmp.copy(axis).applyMatrix3(lower)).sub(tmp.copy(axis).applyMatrix3(turn))
-   .add(tmp.copy(nod).applyMatrix3(turn)).sub(tmp.copy(nod).applyMatrix3(poseMat));
+   .add(tmp.copy(nod).applyMatrix3(turn)).sub(tmp.copy(nod).applyMatrix3(skull));
+ }
+ function update(yaw,pitch,roll){
+  last=[yaw,pitch,roll];
+  const f=rig?.follow??NECK_FOLLOW;
+  uniforms.uNeckFollow.value=Math.min(1,f);
+  uniforms.uNeckAngles.value.set(yaw*f,pitch*f,roll*f);
+  articulate(yaw,pitch,roll,f,poseMat,lower,shift,lowShift);
+  articulate(0,pitch,roll,f,lean,lowLean,leanShift,lowLeanShift);
   // The collarbones turn about the root of the neck and carry the shoulders.
   const move=rig?.move||0;
   orient(chest,0.35*move*yaw,0.10*move*pitch,move*(0.30*roll+0.12*yaw));
@@ -1443,12 +1455,19 @@ const neckPoseShader=`
  uniform vec4 uBend,uShoulders; // heights where the neck bends: found, wanted. ends of the collarbones
  uniform float uNeckFollow; // 0: the neck stays and gives way close to the head, 1: all of it bends
  uniform vec3 uRigRoot,uShoulderL,uShoulderR; // root of the neck, foot of the picture. where the ends go
+ vec3 neckBlend(vec3 q,vec3 low,vec3 high,float w){
+  float h=mix(smoothstep(0.30,1.0,w),w,uNeckFollow);
+  return (1.0-w)*(1.0-w)*q+(1.0-(1.0-w)*(1.0-w)-h*h)*low+h*h*high;
+ }
  vec3 bendNeck(vec3 p,float w,float point){
   vec3 q=p-point*uHeadPivot;
-  vec3 low=uLowerPose*q+point*uNeckOffset;
-  vec3 high=uPoseMat*q+point*uPoseShift;
-  float h=mix(smoothstep(0.30,1.0,w),w,uNeckFollow);
-  return point*uHeadPivot+(1.0-w)*(1.0-w)*q+(1.0-(1.0-w)*(1.0-w)-h*h)*low+h*h*high;
+  return point*uHeadPivot+neckBlend(q,uLowerPose*q+point*uNeckOffset,uPoseMat*q+point*uPoseShift,w);
+ }
+ uniform mat3 uLean,uLowLean;
+ uniform vec3 uLeanShift,uLowLeanShift;
+ vec3 leanNeck(vec3 p,float w){
+  vec3 q=p-uHeadPivot;
+  return uHeadPivot+neckBlend(q,uLowLean*q+uLowLeanShift,uLean*q+uLeanShift,w);
  }
  // The weight found for a point, once the stretch that bends has been moved by hand.
  // The skull stays rigid.
@@ -5033,6 +5052,29 @@ function neckSides(label,chinY,{half,x}){
 // as deep as the joint and hardly move when the head turns. Taken from the face in front
 // of them they would slide along with the jaw.
 const NECK_DEPTH=36;
+// Per-vertex section of the visible neck. Use the jaw even for older photos
+// without a segmentation map. Both sheets meet at the sides of the collar,
+// but only the rear one can turn independently underneath the chin.
+function neckTwist(pos,jaw,centre,chinY,{half,x:middle},behind){
+ const out=new Float32Array(4*pos.length/3);
+ for(let i=0,k=0;i<pos.length;i+=3,k+=4){
+  const x=pos[i]-middle,up=pos[i+1]-chinY,across=Math.abs(x);
+  if(across>=half+37||up>=56)continue;
+  const {d}=sampleJaw(jaw,centre,pos[i],pos[i+1]);
+  const join=behind?smooth01(-14,5,d):smooth01(-2,18,d);
+  const edge=smooth01(half-16,half+5,across);
+  const mask=(join*(1-edge)+0.85*smooth01(-2,19,d)*edge)*smooth01(half+37,half+8,across)*smooth01(56,23,up);
+  if(!mask)continue;
+  // Blend distance along the jaw normal and vertical distance. This
+  // keeps the falloff continuous where the jaw curves toward the ears.
+  const t=Math.max(0,Math.min(1,1-(0.68*d+0.32*(4-up))/50));
+  out[k]=x/(half+6*smooth01(14,52,-up));
+  out[k+1]=0.5*t**1.6;
+  out[k+2]=mask;
+  out[k+3]=half;
+ }
+ return out;
+}
 // Muscles pull the sides along a little, so not all the way.
 const NECK_HOLD=0.8;
 // cut: the layer behind the jaw. The other one carries the jaw itself, which must not bend.
@@ -7719,15 +7761,18 @@ function buildJawLayer(T,img,features,{pos,normal,neck,tri,bPos,bUv,uv,data={},m
     const f=Math.max(0,Math.min(JAW_N-1,(Math.atan2(X,-Y)/JAW_SPAN+1)*0.5*(JAW_N-1))),d=Math.hypot(X,Y)-jaw.radius[Math.round(f)],r=Math.max(0,Math.min(SHADOW_ROWS-1,Math.round(d/SHADOW_MM*(SHADOW_ROWS-1)))),o=(r*JAW_N+Math.round(f))*3;
     return d<0?[1,1,1]:[shadow[o],shadow[o+1],shadow[o+2]];
    }):null;
+   const joint=neckJoint(data),width=neckWidth(mapped,map,chinY,joint[0]);
+   const twist=(g,behind)=>g.setAttribute('aTwist',new T.BufferAttribute(neckTwist(g.attributes.position.array,jaw,centre,chinY,width,behind),4));
    if(maps){
     const plane=(v,srgb,format)=>{const t=new T.DataTexture(v,maps.w,maps.h,format);if(srgb)t.colorSpace=T.SRGBColorSpace;t.minFilter=t.magFilter=T.LinearFilter;t.unpackAlignment=1;t.needsUpdate=true;return t};
-    const wide=neckWidth(mapped,map,chinY,neckJoint(data)[0]),label=hairReader({...mapped,data:mapped.labels},map);
-    const piece=neckPiece(pos,neck,tri,chinY,wide,label,normal),sides=neckSides(label,chinY,wide);
+    const label=hairReader({...mapped,data:mapped.labels},map);
+    const piece=neckPiece(pos,neck,tri,chinY,width,label,normal),sides=neckSides(label,chinY,width);
     const geo=new T.BufferGeometry();
     geo.setIndex(new T.BufferAttribute(piece.index,1));
     geo.setAttribute('position',new T.BufferAttribute(piece.position,3));
     geo.setAttribute('normal',new T.BufferAttribute(meshNormals(trueShape(piece.position,lens),tri),3));
     geo.setAttribute('aNeck',new T.BufferAttribute(neck,1));
+    twist(geo,true);
     clothTex.value.dispose();clothTex.value=plane(maps.cloth,false,T.RGFormat);
     column3d=new T.Mesh(geo,new T.ShaderMaterial({transparent:true,depthTest:true,depthWrite:true,side:T.FrontSide,
      uniforms:{...material.uniforms,uClothTex:clothTex,uNeckSides:{value:new T.Vector2(...sides)},uNeckSkin:{value:plane(maps.skin,true,T.RGBAFormat)}},vertexShader:neckMeshVertex,fragmentShader:neckMeshFragment()}));
@@ -7759,7 +7804,6 @@ function buildJawLayer(T,img,features,{pos,normal,neck,tri,bPos,bUv,uv,data={},m
    relaxPose(backGeo.attributes.aPose.array,backGeo.index.array,pins,70);
    // Once the hair is on a layer of its own, the skin below the jaw turns as a neck.
    // The hair stays with the head.
-   const joint=neckJoint(data),width=neckWidth(mapped,map,chinY,joint[0]);
    const hairGeo=backGeo.clone();hairGeo.setAttribute('aBehind',new T.BufferAttribute(new Float32Array(hairGeo.attributes.position.count),1));
    let hairOwn=null;
    column=()=>{
@@ -7816,6 +7860,8 @@ function buildJawLayer(T,img,features,{pos,normal,neck,tri,bPos,bUv,uv,data={},m
    }
    // Pin the two sheets together after rim vertices have been added.
    pinned.push(backGeo,geometry);
+   twist(backGeo,false);
+   twist(geometry,true);
    for(const g of pinned)g.setAttribute('aPin',new T.BufferAttribute(new Float32Array(2*g.attributes.uv.count),2));
    if(data.face?.motionMask)motion.set(decodeMotionMask(data.face.motionMask));
    strands=lashMesh(T,features,backGeo.attributes.uv.array,backGeo.attributes.aPose.array,backUniforms);
@@ -8025,15 +8071,33 @@ const perspectiveShader=formShader+`
 // Rotate its centre along the spine, then twist the surface around that
 // centre. Interpolating two rotated positions alone shortens the radius.
 const neckMuscleShader=`
- vec2 neckMuscle(float u,float t,float yaw,float tilt,float pitch){
-  // Paired sternocleidomastoid ridges, from below the ear toward the
-  // clavicle. Contract on the side opposite the turn. Zero at rest.
+ uniform vec3 uNeckAngles; // yaw, pitch and roll scaled by the follow slider
+ vec2 neckMuscle(float u,float t,float halfWidth){
+  // The sternocleidomastoid on the opposite side of a turn stands out.
+  // Taper both ends of its ridge and shade the two slopes together.
   float side=sign(u);
-  float effort=clamp(-side*(yaw+0.65*tilt)*3.4+0.6*max(0.0,pitch),0.0,1.0);
-  float line=mix(0.22,0.82,t);
-  float across=(abs(u)-line)*uNeckShape.x/5.5;
-  float ridge=effort*exp(-0.5*across*across)*smoothstep(0.04,0.4,t);
+  float effort=clamp(-side*(uNeckAngles.x+0.65*uNeckAngles.z)*2.8+0.6*max(0.0,uNeckAngles.y),0.0,1.0);
+  float line=mix(0.22,0.80,t);
+  float across=(abs(u)-line)*halfWidth/5.5;
+  float ridge=effort*exp(-0.5*across*across)*smoothstep(0.0,0.35,t)
+    *(1.0-smoothstep(0.90,1.0,t))*(1.0-smoothstep(0.76,0.98,abs(u)));
   return vec2(ridge,ridge*(0.018-0.065*side*across));
+ }
+`;
+const twistShader=neckMuscleShader+`
+ attribute vec4 aTwist; // lateral coordinate, turn fraction, blend, radius
+ vec3 twistNeck(vec3 posed,vec3 leaning,out float shade){
+  float u=aTwist.x,weight=aTwist.z;
+  shade=0.0;
+  if(weight<=0.0)return posed;
+  // Rotate around the spine. A tangent stays at the silhouette.
+  float angle=uNeckAngles.x*aTwist.y*(1.0-smoothstep(0.56,1.02,abs(u)));
+  float front=sqrt(max(0.0,1.0-u*u)),c=cos(angle),s=sin(angle);
+  vec2 arc=vec2(c*u+s*front,c*front-s*u);
+  vec2 ridge=neckMuscle(u,sqrt(2.0*aTwist.y),aTwist.w);
+  shade=weight*ridge.y;
+  vec2 delta=vec2(aTwist.w,${NECK_DEPTH.toFixed(1)})*(arc-vec2(u,front))+1.1*ridge.x*arc;
+  return mix(posed,leaning+uLean*vec3(delta.x,0.0,delta.y),weight);
  }
 `;
 const neckSurfaceShader=`
@@ -8048,39 +8112,30 @@ const neckSurfaceShader=`
   return vec3(mix(posed+vec2(0.0,breath),rest,pin),0.0);
  }
  varying float vMuscle;
- ${neckMuscleShader}
+ ${twistShader}
  vec3 poseSurface(vec2 xy,vec2 pose){
   float lift=uThroatForm.y*throatWeight(xy,pose.x);
   pose.x+=formDepth(xy,pose.x,pose.y);
   xy.y+=lift;
   pose.y=rigWeight(xy,pose.y);
   vec3 rest=vec3(solidXY(xy,pose.x),pose.x);
-  vec3 original=bendNeck(rest,pose.y,1.0)+shoulderShift(xy,pose.y);
+  vec3 shoulder=shoulderShift(xy,pose.y);
+  vec3 original=bendNeck(rest,pose.y,1.0)+shoulder;
   vMuscle=0.0;
-  if(uNeckShape.x<=0.0||aThroat<=0.0||
-     (uPoseMat[2].z==1.0&&uPoseMat[0].x==1.0))return original;
-  float u=clamp((xy.x-uNeckShape.y)/uNeckShape.x,-1.0,1.0);
-  float below=uNeckShape.z-xy.y;
-  float t=1.0-smoothstep(-14.0,mix(34.0,64.0,uNeckFollow),below);
-  float follow=t*(0.30+0.16*t);
-  float yaw=asin(clamp(-uPoseMat[0].z,-1.0,1.0));
-  float tilt=atan(uPoseMat[0].y,uPoseMat[1].y);
-  float pitch=atan(uPoseMat[1].z,uPoseMat[2].z);
-  float z=uNeckShape.w;
-  vec3 centre=vec3(solidXY(vec2(uNeckShape.y,xy.y),z),z);
-  vec3 spine=bendNeck(centre,follow,1.0);
-  // The silhouette is a tangent, so slide less near the two edges.
-  float angle=yaw*follow*(1.0-0.85*smoothstep(0.58,1.0,abs(u)));
-  float rad=sqrt(max(0.0,1.0-u*u));
-  vec2 arc=vec2(cos(angle)*u+sin(angle)*rad,cos(angle)*rad-sin(angle)*u);
-  vec3 delta=vec3(uNeckShape.x*(arc.x-u),0.0,${NECK_DEPTH.toFixed(1)}*(arc.y-rad));
-  // Pitch and side bend also carry the front and sides vertically.
-  delta.y=follow*(tilt*(rest.x-centre.x)-pitch*(rest.z-centre.z));
-  vec3 curved=rest+(spine-centre)+delta;
-  vec2 ridge=neckMuscle(u,t,yaw,tilt,pitch);
-  curved.z+=1.1*ridge.x;
-  vMuscle=aThroat*ridge.y;
-  return mix(original,curved,aThroat);
+  if(aTwist.z<=0.0)return original;
+  vec3 leaning=leanNeck(rest,pose.y)+shoulder;
+  if(uNeckShape.x>0.0&&aThroat>0.0){
+   // A fitted column also carries pitch and side bend vertically.
+   float t=1.0-smoothstep(-14.0,mix(34.0,64.0,uNeckFollow),uNeckShape.z-xy.y);
+   float follow=t*(0.30+0.16*t);
+   float z=uNeckShape.w;
+   vec3 centre=vec3(solidXY(vec2(uNeckShape.y,xy.y),z),z);
+   vec3 curved=rest+(leanNeck(centre,follow)-centre)+shoulder;
+   float tilt=atan(uLean[0].y,uLean[1].y),pitch=atan(uLean[1].z,uLean[2].z);
+   curved.y+=follow*(tilt*(rest.x-centre.x)-pitch*(rest.z-centre.z));
+   leaning=mix(leaning,curved,aThroat);
+  }
+  return twistNeck(original,leaning,vMuscle);
  }
 `;
 const neckVertexShader=perspectiveShader+`
@@ -8404,7 +8459,7 @@ const neckRigShader=`
   return mix(posed,carried,f*edge);
  }
 `;
-const neckMeshVertex=perspectiveShader+neckPoseShader+neckRigShader+`
+const neckMeshVertex=perspectiveShader+neckPoseShader+neckRigShader+twistShader+`
  attribute float aNeck;
  varying float vAxis;
  varying vec2 vUv,vRestXY,vPosed;
@@ -8424,7 +8479,9 @@ const neckMeshVertex=perspectiveShader+neckPoseShader+neckRigShader+`
   vec3 axis=axisAt(position.y);vAxis=axis.x;
   float w=1.0-aNeck;vBack=position.z;vNeck=aNeck;
   float depth=position.z+formDepth(position.xy,position.z,w);
-  vec3 p=bendNeck(vec3(solidXY(position.xy,depth),depth),w,1.0);
+  vec3 rest=vec3(solidXY(position.xy,depth),depth);
+  float shade;
+  vec3 p=twistNeck(bendNeck(rest,w,1.0),leanNeck(rest,w),shade);
   p.xy=photoXY(p.xy,p.z);
   p.xy=neckProjection(position,p.xy,aNeck,axis);
   vFacing=bendNeck(normal,w,0.0);
@@ -8540,9 +8597,8 @@ ${castShadow}
   float roundness=back*smoothstep(-40.0,-18.0,up)*smoothstep(-21.0,0.0,rim);
   tex.rgb*=1.0-roundness*(0.13+0.14*smoothstep(-6.0,0.0,rim));
   // Continue the muscle shading through the hidden part of the throat.
-  float t=smoothstep(-64.0,14.0,up);
-  vec2 muscle=neckMuscle((vPosed.x-vAxis)/max(1.0,radius),t,
-    asin(clamp(-uPoseMat[0].z,-1.0,1.0)),atan(uPoseMat[0].y,uPoseMat[1].y),atan(uPoseMat[1].z,uPoseMat[2].z));
+  float t=pow(clamp(1.0+(up-4.0)/50.0,0.0,1.0),0.8);
+  vec2 muscle=neckMuscle((vPosed.x-vAxis)/max(1.0,radius),t,radius);
   tex.rgb*=1.0+muscle.y*(1.0-smoothstep(0.0,20.0,up));
   if(alpha<0.01)discard;
   gl_FragColor=vec4(tex.rgb,alpha);
@@ -10242,7 +10298,7 @@ function performer(random=Math.random){
  };
 }
 
-return {neckJoint,RIG,NECK_FOLLOW,clampRig,OUTLINE,clampOutline,outlineCurve,outlineRadius,fitCrown,outlinePoints,shoulderJoints,createHeadMotion,neckPoseShader,portraitPose,hairDome,fitPhotoSupport,fitPhotoNeck,portraitFeatures,lipCurve,SEAM_N,seamLine,estimateChinY,EYE_PATCH,analyzeEye,scleraVessels,templeMasks,lidFold,autoFold,foldLine,eyeAtlas,autoEyelids,clampEyelids,LID_MASK,emptyLidMask,encodeLidMask,decodeLidMask,dabLidMask,paintLidTexture,lidMaskTexture,eyelidShape,closedLineAt,DEFAULT_SKIN,MAX_DIMPLES,CREASE_TOP,plainCrease,findCreases,creaseLines,creasePoints,creaseThrough,SMILE,clampGlasses,clampFace,faceUniforms,setFaceUniforms,buildEyeAtlas,normalizeOralGeometry,fitOralPose,preparePhotoHeadMesh,RIM,JAW_SPAN,JAW_N,fitUvToHead,photoCamera,trueShape,meshNormals,photoReader,earEnds,fitLens,closeSockets,fitReport,alignFace,roundJaw,chinEdge,jawContour,fitJawMesh,SHADOW_ROWS,neckShadow,jawShadowAtlas,neckSpan,neckRoom,collarSlack,jawTravel,faceTone,sampleJaw,earRoot,bareNeck,neckTones,freeJaw,carryRim,splitJawPose,jawTrust,wideJaw,freeNeck,hairReader,hairBehind,hairCore,rearHairRows,behindWeights,clothTops,clothNear,edgeHold,headPaint,neckMaps,neckPiece,neckWidth,neckSides,NECK_DEPTH,withFace,neckColumn,repairNeckWeight,wirePose,relaxPose,reliefField,LID_COLS,lidField,surfaceLimit,portraitSurface,HAIR_MASK,WIDE_MASK,emptyWideMask,decodeWideMask,decodeMotionMask,motionRegions,motionWeights,widePaint,wideHair,wideSkin,swayField,emptyHairMask,decodeHairMask,HAIR_LAYERS,hairPower,clampHair,decodeHairMap,FACE_PARTS,decodeLabels,hairField,hairCover,hairPlate,readSkinSheet,loadSkinSheet,layOut,spread,poresOf,jawFillWeight,skullOf,headRim,jawHairPixel,jawShadePixel,closeShade,strandGaps,looseThreads,hairMatteSteps,hairMatte,packParts,unpackParts,withThreads,SWING_N,swingField,HAIR_STILL,hairReach,hairDepthField,hairSwing,rimOf,buildJawLayer,sceneBehind,createScene,FORM,clampForm,naturalDepth,wholeGain,formFrame,throatWeight,wholeDepth,formDepth,TEETH,clampTeeth,tuneOral,perspectiveShader,neckSurfaceShader,neckRigShader,LASHES,lashStrands,lidDepth,lashMesh,lidCurveShader,featureShader,spring,scaledMood,buildInfo,performer};
+return {neckJoint,RIG,NECK_FOLLOW,clampRig,OUTLINE,clampOutline,outlineCurve,outlineRadius,fitCrown,outlinePoints,shoulderJoints,createHeadMotion,neckPoseShader,portraitPose,hairDome,fitPhotoSupport,fitPhotoNeck,portraitFeatures,lipCurve,SEAM_N,seamLine,estimateChinY,EYE_PATCH,analyzeEye,scleraVessels,templeMasks,lidFold,autoFold,foldLine,eyeAtlas,autoEyelids,clampEyelids,LID_MASK,emptyLidMask,encodeLidMask,decodeLidMask,dabLidMask,paintLidTexture,lidMaskTexture,eyelidShape,closedLineAt,DEFAULT_SKIN,MAX_DIMPLES,CREASE_TOP,plainCrease,findCreases,creaseLines,creasePoints,creaseThrough,SMILE,clampGlasses,clampFace,faceUniforms,setFaceUniforms,buildEyeAtlas,normalizeOralGeometry,fitOralPose,preparePhotoHeadMesh,RIM,JAW_SPAN,JAW_N,fitUvToHead,photoCamera,trueShape,meshNormals,photoReader,earEnds,fitLens,closeSockets,fitReport,alignFace,roundJaw,chinEdge,jawContour,fitJawMesh,SHADOW_ROWS,neckShadow,jawShadowAtlas,neckSpan,neckRoom,collarSlack,jawTravel,faceTone,sampleJaw,earRoot,bareNeck,neckTones,freeJaw,carryRim,splitJawPose,jawTrust,wideJaw,freeNeck,hairReader,hairBehind,hairCore,rearHairRows,behindWeights,clothTops,clothNear,edgeHold,headPaint,neckMaps,neckPiece,neckWidth,neckSides,NECK_DEPTH,neckTwist,withFace,neckColumn,repairNeckWeight,wirePose,relaxPose,reliefField,LID_COLS,lidField,surfaceLimit,portraitSurface,HAIR_MASK,WIDE_MASK,emptyWideMask,decodeWideMask,decodeMotionMask,motionRegions,motionWeights,widePaint,wideHair,wideSkin,swayField,emptyHairMask,decodeHairMask,HAIR_LAYERS,hairPower,clampHair,decodeHairMap,FACE_PARTS,decodeLabels,hairField,hairCover,hairPlate,readSkinSheet,loadSkinSheet,layOut,spread,poresOf,jawFillWeight,skullOf,headRim,jawHairPixel,jawShadePixel,closeShade,strandGaps,looseThreads,hairMatteSteps,hairMatte,packParts,unpackParts,withThreads,SWING_N,swingField,HAIR_STILL,hairReach,hairDepthField,hairSwing,rimOf,buildJawLayer,sceneBehind,createScene,FORM,clampForm,naturalDepth,wholeGain,formFrame,throatWeight,wholeDepth,formDepth,TEETH,clampTeeth,tuneOral,perspectiveShader,neckSurfaceShader,neckRigShader,LASHES,lashStrands,lidDepth,lashMesh,lidCurveShader,featureShader,spring,scaledMood,buildInfo,performer};
 })();
 const module5=(()=>{
 const {EMOTIONS,POSE_PRESETS}=module2;
@@ -12174,7 +12230,7 @@ const {createRig,createFocus,createPointerGaze,blinkClock,readFrame,aimCamera}=m
 // Directions are those of the screen: x and yaw to the right, y and pitch upwards, all
 // from -1 to 1.
 // ---------------------------------------------------------------------------
-const ENGINE_VERSION='1.17.1';
+const ENGINE_VERSION='1.17.2';
 
 // Moods by English name; the Korean ones of the studio work as well.
 const MOODS={
