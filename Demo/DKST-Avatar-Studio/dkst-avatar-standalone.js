@@ -90702,6 +90702,7 @@ const featureShader=formShader+jawShader+`
  // first, so lids and lips keep working inside the bent face.
  vec2 gAt;
  uniform float halfLip,chinDist,pupil,uBrow,uHasEyeAtlas;
+ uniform float uLidEffort; // closure from the expression, before automatic blinking
 ${lidCurveShader} vec2 localAt(vec2 center){return inverse(basis())*(gAt-center);}
  uniform vec4 uMoodBrow; // inner end, outer end, drawn together, one up one down
  uniform vec4 uMoodMouth; // corners down, chin up, sneer, stretch
@@ -91064,9 +91065,17 @@ ${lidCurveShader} vec2 localAt(vec2 center){return inverse(basis())*(gAt-center)
   float shiftY=0.0;
   if(p.y<=curTop){
    float dUp=curTop-p.y;
-   float browRelax=1.05*bLow*(0.40+0.60*smoothstep(-8.0,8.0,xLat));
-   float downDisp=mix(browRelax,downRim,exp(-dUp/8.4))*(1.0-smoothstep(-20.0,-29.0,p.y));
-   shiftY=-hMask*downDisp;
+   float relax=1.05*(0.40+0.60*smoothstep(-8.0,8.0,xLat));
+   float downDisp=mix(relax*bLow,downRim,exp(-dUp/8.4));
+   // Keep the blink's full travel at the lashes. At the brow retain any
+   // deliberate closure (including a wink) and add only 0.10 mm of pull.
+   float held=max(uLidEffort,side>0.0?uMoodMore.y:0.0);
+   if(bLow>held&&p.y< -6.8){
+    float travel=(contactY-topEff)*held;
+    float pull=mix(relax*held,travel,exp(-max(0.0,topEff+travel-p.y)/8.4));
+    downDisp=mix(downDisp,pull+0.10*(bLow-held),smoothstep(6.8,12.0,-p.y));
+   }
+   shiftY=-hMask*downDisp*(1.0-smoothstep(20.0,29.0,-p.y));
   }else if(p.y>=curBot){
    float dDn=p.y-curBot;
    float upDisp=upRim*exp(-dDn/5.8)*(1.0-smoothstep(9.5,16.5,dDn));
@@ -92971,12 +92980,16 @@ function createRig(T,{renderer,skinSheet=null,surfacePixels,tongue=()=>undefined
 
  // act: a moment from performer(). v: its five expressions, perhaps changed since.
  // openJaw: how far the jaw is open at least.
- function express(act,v=act.v,openJaw=0){
+ function express(act,v=act.v,openJaw=0,autoBlink=0){
+  // Blend the intended expression first. A spontaneous blink closes the
+  // lids without relaxing a raised brow or overwriting a held expression.
   const pose=blendPose(v);
+  pose[2]=Math.max(pose[2],autoBlink);
   if(state?.features){
    pose[0]=Math.max(pose[0],openJaw);
    const u=state.backMat.uniforms;
    u.expression.value.set(pose[0],pose[1],pose[2],pose[3]);
+   u.uLidEffort.value=v[2];
    u.uBrow.value=pose[4];
    u.uMouth.value.fromArray(act.mouth);
    u.uLowerShift.value=act.lowerShift;
@@ -93239,7 +93252,7 @@ function createRig(T,{renderer,skinSheet=null,surfacePixels,tongue=()=>undefined
     chinDist:{value:features?.chin||34},
     expression:{value:new T.Vector4(0,0,0,0)},
     uMouth:{value:new T.Vector4(0,0,0,0)},uLowerShift:{value:0},uDental:{value:0},
-    uBrow:{value:0},
+    uBrow:{value:0},uLidEffort:{value:0},
     uMoodBrow:{value:new T.Vector4(0,0,0,0)},uMoodMouth:{value:new T.Vector4(0,0,0,0)},uMoodMore:{value:new T.Vector4(0,0,0,0)},uBite:{value:0},
     gaze:{value:new T.Vector2()},pupil:{value:0}
    };
@@ -93848,7 +93861,7 @@ const {createRig,createFocus,createPointerGaze,blinkClock,readFrame,aimCamera}=m
 // Directions are those of the screen: x and yaw to the right, y and pitch upwards, all
 // from -1 to 1.
 // ---------------------------------------------------------------------------
-const ENGINE_VERSION='1.17.0';
+const ENGINE_VERSION='1.17.1';
 
 // Moods by English name; the Korean ones of the studio work as well.
 const MOODS={
@@ -94068,9 +94081,8 @@ function createPlayer(T,{renderer,audioContext=null,output=null,surfacePixels,lo
     follow:Boolean(after?.look),look:eyes||after?.look||null,pose:after?head.map((v,i)=>Math.max(-1,Math.min(1,v+after.pose[i]))):head});
    rig.setPose(act.pose,act);
    rig.state?.jawLayer?.hair.move(now,rig.motion.poseMat);
-   const v=act.v;
-   if(player.blink&&act.moodMore[1]<0.02)v[2]=Math.max(v[2],blink.value(now,talk));
-   rig.express(act,v);
+   const autoBlink=player.blink&&act.moodMore[1]<0.02?blink.value(now,talk):0;
+   rig.express(act,act.v,0,autoBlink);
   },
   speak,follow,stop,loadMotion,playMotion,
   get speaking(){return clips.length>0},
