@@ -135,10 +135,6 @@ button:disabled{cursor:default}
 const AVATARS=[['아바타 1','avatar2.dka'],['아바타 2','avatar.dka']],VOICE='voice.wav';
 const TEXT='안녕하세요. 디케이에스티 아바타 스튜디오로 생성 된 아바타 데모입니다. 이 아바타는 디케이에스티 엔진으로 웹기반에서 작동합니다. 이렇게 만나서 반갑습니다. 지금 보고 계신 아바타는 한장의 사진을 이용해서 구현 되었지만 다양한 표정과 립싱크를 갖추고 있습니다. 화면 아래에서 직접 표정을 선택해보세요. 선택한 표정이 반영됩니다. 완성되어 다시 만나요 우리. 그때까지 좋은일만 가득하세요!';
 
-// What is shown when the avatar brings no frame of its own, in millimetres. A frame set in
-// the studio wins. Either way it fills the height of the page, so that neither the cut
-// above the hair nor the one at the chest is ever seen.
-const FRAME={left:-113,right:113,top:106,bottom:-128};
 
 // The performance: from `at` seconds of the voice on, this mood, head and gaze.
 // Directions are those of the screen, -1 to 1; look: null lets the eyes wander.
@@ -237,9 +233,7 @@ function syncAvatarButtons(){
 }
 async function loadModel(url,progress){
   if(models.has(url))return models.get(url);
-  const raw=await get(url,progress);
-  const data=JSON.parse(new TextDecoder().decode(raw));
-  data.frame||=FRAME;
+  const data=await get(url,progress);
   models.set(url,data);
   return data;
 }
